@@ -51,7 +51,7 @@ function confirmedMessage(result, chat, topic) {
   return result.message_id;
 }
 
-function createTelegramAdmin(db, { callBot, now = Date.now } = {}) {
+function createTelegramAdmin(db, { callBot, unprotectNotice, now = Date.now } = {}) {
   db.exec([
     'CREATE TABLE IF NOT EXISTS tg_admin_staff (id INTEGER PRIMARY KEY, name TEXT NOT NULL, search TEXT NOT NULL, uid TEXT NOT NULL, username TEXT NOT NULL, active INTEGER NOT NULL, bot INTEGER NOT NULL, destination TEXT NOT NULL, destination_topic INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, desktop_id INTEGER UNIQUE)',
     "CREATE UNIQUE INDEX IF NOT EXISTS tg_admin_staff_uid ON tg_admin_staff(uid) WHERE deleted=0 AND uid<>''",
@@ -74,6 +74,63 @@ function createTelegramAdmin(db, { callBot, now = Date.now } = {}) {
   const upsertGroup = db.prepare('INSERT INTO tg_admin_groups(chat,title,forum,source) VALUES(?,?,?,?) ON CONFLICT(chat) DO UPDATE SET title=excluded.title,forum=excluded.forum,source=excluded.source');
   const upsertTopic = db.prepare('INSERT INTO tg_admin_topics(chat,topic,title,source) VALUES(?,?,?,?) ON CONFLICT(chat,topic) DO UPDATE SET title=excluded.title,source=excluded.source');
   const upsertAssignment = db.prepare('INSERT INTO tg_admin_assignments VALUES(?,?,?,?,?) ON CONFLICT(staff,chat,topic) DO UPDATE SET types=excluded.types,enabled=excluded.enabled');
+
+
+  db.exec("CREATE TABLE IF NOT EXISTS tg_notice_recipients (notice INTEGER NOT NULL REFERENCES tg_admin_outbox(id) ON DELETE CASCADE, uid TEXT NOT NULL, name TEXT NOT NULL, ping_at INTEGER, PRIMARY KEY(notice,uid))");
+  const addRecipient = db.prepare('INSERT OR IGNORE INTO tg_notice_recipients(notice,uid,name) VALUES(?,?,?)');
+  const sentJoin = " FROM tg_admin_outbox q JOIN tg_notice_recipients n ON n.notice=q.id " +
+    "LEFT JOIN tg_admin_replies r ON r.chat=q.source AND r.message=q.message AND r.uid=n.uid " +
+    "LEFT JOIN tg_admin_staff s ON s.uid=n.uid AND s.deleted=0 AND s.active=1 " +
+    "WHERE q.state='sent' AND q.message_id IS NOT NULL ";
+  const unescapeText = value => value.replace(/&(amp|lt|gt|quot);/g, (_, entity) =>
+    ({ amp: '&', lt: '<', gt: '>', quot: '"' })[entity]);
+
+  function sentHistory({ page = 1, filter = 'all' } = {}) {
+    if (!Number.isSafeInteger(page) || page < 1 || page > 100000 || !['all', 'pending', 'replied'].includes(filter)) {
+      throw Error('Bộ lọc lịch sử không hợp lệ.');
+    }
+    // Older notifications only stored the recipient mentions in the encrypted first line.
+    const legacy = db.prepare("SELECT id,content FROM tg_admin_outbox q WHERE state='sent' AND content<>'' AND NOT EXISTS (SELECT 1 FROM tg_notice_recipients WHERE notice=q.id)").all();
+    for (const row of legacy) {
+      const header = unprotectNotice(row.content).split('\n', 1)[0];
+      for (const match of header.matchAll(/<a href="tg:\/\/user\?id=(\d+)">([^<]*)<\/a>/g)) {
+        addRecipient.run(row.id, match[1], unescapeText(match[2]));
+      }
+    }
+    const where = sentJoin + (filter === 'all' ? '' : filter === 'pending' ? 'AND r.at IS NULL ' : 'AND r.at IS NOT NULL ');
+    const total = db.prepare('SELECT COUNT(*) AS n' + where).get().n;
+    const rows = db.prepare('SELECT q.id,q.at,q.content,q.chat,q.topic,n.uid,n.name,n.ping_at,r.at AS replied,s.id AS staff' +
+      where + 'ORDER BY q.id DESC,n.uid LIMIT 30 OFFSET ?').all((page - 1) * 30);
+    const items = rows.map(({ content, chat, topic, staff, ...item }) => {
+      const body = unprotectNotice(content);
+      const link = body.match(/<a href="(https:\/\/t\.me\/c\/\d+(?:\/\d+){1,2})">Đi tới tin nhắn<\/a>$/);
+      const preview = body.split('\n').slice(3, link ? -1 : undefined).join('\n');
+      const target = getTopic.get(chat, topic);
+      const destination = [target?.group_name || chat, topic ? target?.title || 'Topic ' + topic : ''].filter(Boolean).join(' / ');
+      return { ...item, destination, preview: unescapeText(preview), link: link?.[1], active: Boolean(staff) };
+    });
+    return { items, total, enabled: Boolean(routing().enabled) };
+  }
+
+  async function pingRecipient({ id, uid }) {
+    if (!Number.isSafeInteger(id) || typeof uid !== 'string' || !staffPattern.test(uid)) throw Error('Người nhận không hợp lệ.');
+    const notice = db.prepare('SELECT q.chat,q.topic,q.message_id,n.name,r.at AS replied,s.id AS staff' +
+      sentJoin + 'AND q.id=? AND n.uid=?').get(id, uid);
+    if (!notice?.staff) throw Error('Không tìm thấy lượt gửi cho nhân viên đang hoạt động.');
+    if (notice.replied != null) throw Error('Nhân viên đã trả lời tin này.');
+    const time = now();
+    const claimed = db.prepare('UPDATE tg_notice_recipients SET ping_at=? WHERE notice=? AND uid=? AND (ping_at IS NULL OR ping_at<=?)')
+      .run(time, id, uid, time - 60000);
+    if (!claimed.changes) throw Error('Đã yêu cầu Ping trong phút vừa rồi.');
+    const params = {
+      chat_id: notice.chat, parse_mode: 'HTML',
+      reply_parameters: { message_id: notice.message_id, allow_sending_without_reply: false },
+      text: '<a href="tg://user?id=' + uid + '">' + html(notice.name) + '</a>, vui lòng kiểm tra và trả lời tin khách ở trên.'
+    };
+    if (notice.topic > 1) params.message_thread_id = notice.topic;
+    const sent = await callBot('sendMessage', params);
+    return { message: confirmedMessage(sent, notice.chat, notice.topic) };
+  }
 
   function transaction(run) {
     db.exec('BEGIN IMMEDIATE');
@@ -367,7 +424,12 @@ function createTelegramAdmin(db, { callBot, now = Date.now } = {}) {
           .map(recipient => '<a href="tg://user?id=' + recipient.uid + '">' + html(recipient.name.slice(0, 55)) + '</a>').join(', ');
         const content = mentions + '\n\n<b>Tin mới trong ' + html(location.slice(0, 210)) + '</b>\n' +
           (sender ? html(sender) + '\n' : '') + html(preview || '[Tin không có văn bản]') + link;
-        insert.run(source.chat, message.message_id, target.chat, target.topic, offset, protect(content), now());
+        const added = insert.run(source.chat, message.message_id, target.chat, target.topic, offset, protect(content), now());
+        if (added.changes) {
+          for (const recipient of target.recipients.slice(offset, offset + 10)) {
+            addRecipient.run(added.lastInsertRowid, recipient.uid, recipient.name);
+          }
+        }
       }
     }
   }
@@ -394,7 +456,8 @@ function createTelegramAdmin(db, { callBot, now = Date.now } = {}) {
     if (!routing().enabled) return;
     const queued = db.prepare("SELECT * FROM tg_admin_outbox WHERE state='queued' ORDER BY id LIMIT 1").get();
     if (!queued) return editNotice(unprotect);
-    db.prepare("UPDATE tg_admin_outbox SET state='pending' WHERE id=? AND state='queued'").run(queued.id);
+    const claim = db.prepare("UPDATE tg_admin_outbox SET state='pending' WHERE id=? AND state='queued'").run(queued.id);
+    if (!claim.changes) return;
     let state = 'unknown';
     let messageId = null;
     try {
@@ -404,11 +467,16 @@ function createTelegramAdmin(db, { callBot, now = Date.now } = {}) {
       messageId = confirmedMessage(sent, queued.chat, queued.topic);
       state = 'sent';
     } finally {
-      db.prepare('UPDATE tg_admin_outbox SET state=?,message_id=?,content=? WHERE id=?').run(state, messageId, state === 'sent' ? queued.content : '', queued.id);
+      db.prepare('UPDATE tg_admin_outbox SET state=?,message_id=?,content=?,at=? WHERE id=?').run(state, messageId, state === 'sent' ? queued.content : '', now(), queued.id);
     }
   }
 
   const actions = new Map([
+    ['sent-history', sentHistory], ['ping', pingRecipient],
+    ['notice-enabled', ({ enabled }) => {
+      const current = routing();
+      return saveRouting({ enabled, chat: current.chat, topic: String(current.topic || '') });
+    }],
     ['staff', staffList], ['staff-details', body => staffDetails(body.id)], ['staff-save', saveStaff],
     ['staff-active', body => {
       const employee = requireStaff(body.id);

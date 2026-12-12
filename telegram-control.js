@@ -83,7 +83,7 @@ function createTelegramControl({ db, secretStore, request = telegramRequest, now
   let contentStore;
   const tokenCache = new Map();
   let permissionCheck;
-  const admin = createTelegramAdmin(db, { callBot, now });
+  const admin = createTelegramAdmin(db, { callBot, now, unprotectNotice: content => encryptedContent().open(content) });
   const account = createTelegramAccountReader({ db, secretStore, now, findGroup: id => admin.sourceGroup(id), onMessage: message => {
     const connection = getConnection.get();
     if (!connection) return;

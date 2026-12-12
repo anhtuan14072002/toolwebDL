@@ -535,6 +535,29 @@ tbody tr:hover,tbody tr:has([data-select]:checked){background:var(--workspace-ho
 @media(max-width:590px){
  .tg-assignment{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(100px,2fr) minmax(120px,3fr)}
 }
+#tgWorkspace #tgSentPane table{min-width:780px}
+#tgWorkspace #tgSentPane td{padding:12px 8px;vertical-align:top}
+#tgSentRows td:nth-child(3){width:36%;white-space:pre-wrap;overflow-wrap:anywhere}
+#tgSentRows a{display:inline-block;margin-top:6px;color:#175e50}
+#tgWorkspace #tgSentRows button{margin:0;background:#11674f;color:white}
+#tgWorkspace #tgSentRows button:disabled{opacity:.55}
+#tgSentNotice:empty{display:none}
+#tgWorkspace #tgSentToggle{
+  display:inline-flex;align-items:center;gap:10px;margin:0 0 0 auto;
+  padding:6px 4px;background:transparent;border:0;color:#26453d;font-weight:600
+}
+#tgSentToggle .tg-switch-track{
+  display:flex;align-items:center;width:42px;height:24px;padding:3px;
+  border-radius:20px;background:#74837f;transition:background .16s
+}
+#tgSentToggle .tg-switch-track::before{
+  content:"";width:18px;height:18px;background:white;border-radius:50%;
+  box-shadow:0 1px 3px #0003;transition:transform .16s
+}
+#tgSentToggle[aria-checked=true] .tg-switch-track{background:#117658}
+#tgSentToggle[aria-checked=true] .tg-switch-track::before{transform:translateX(18px)}
+#tgWorkspace #tgSentToggle:disabled{opacity:.6;cursor:wait}
+@media(prefers-reduced-motion:reduce){#tgSentToggle .tg-switch-track,#tgSentToggle .tg-switch-track::before{transition:none}}
 </style></head><body><header>
   <div class="workspace-brand"><span class="workspace-brand-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"/></svg></span><h1>Quản lý hàng hóa</h1></div>
   <p>Theo dõi nhập, xuất và tồn theo từng ID</p>
@@ -583,6 +606,7 @@ tbody tr:hover,tbody tr:has([data-select]:checked){background:var(--workspace-ho
 <div class="tg-main-tabs" role="tablist" aria-label="Telegram Control">
   <button type="button" id="tgTabBot" role="tab" data-tg-pane="bot" aria-controls="tgBotPane" aria-selected="true">Bot Telegram</button>
   <button type="button" id="tgTabStaff" role="tab" data-tg-pane="staff" aria-controls="tgStaffPane" aria-selected="false" tabindex="-1">Nhân viên</button>
+  <button type="button" id="tgTabSent" role="tab" data-tg-pane="sent" aria-controls="tgSentPane" aria-selected="false" tabindex="-1">Tin đã gửi</button>
 </div>
 <div id="tgBotPane" class="tg-desktop-page" role="tabpanel" aria-labelledby="tgTabBot">
   <div class="tg-page-heading"><h2>Bot Telegram</h2><p>Chọn nhân viên để gán nhóm và Topic</p></div>
@@ -646,6 +670,28 @@ tbody tr:hover,tbody tr:has([data-select]:checked){background:var(--workspace-ho
     <div class="tg-admin-split">
       <div class="tg-admin-table"><table><thead><tr><th scope="col">Nhân viên</th><th scope="col">Trạng thái</th></tr></thead><tbody id="tgStaffRows"></tbody></table></div>
       <aside class="workflow-panel"><h3>Chi tiết nhân viên</h3><div id="tgStaffDetail"><p class="muted">Chọn nhân viên để xem chi tiết và gán Topic.</p></div></aside>
+    </div>
+  </div>
+</div>
+<div id="tgSentPane" class="tg-desktop-page" role="tabpanel" aria-labelledby="tgTabSent" hidden>
+  <div class="tg-page-heading"><h2>Tin đã gửi</h2><p>Đã rep khi nhân viên trả lời trực tiếp tin khách gốc trên Telegram.</p></div>
+  <div class="tg-desktop-card">
+    <div class="inline tg-admin-tabs">
+      <label>Trạng thái <select id="tgSentFilter"><option value="all">Tất cả</option><option value="pending">Chưa rep</option><option value="replied">Đã rep</option></select></label>
+      <button type="button" id="tgSentRefresh">Làm mới</button>
+      <button type="button" id="tgSentToggle" role="switch" aria-checked="false" disabled>
+        Gửi tự động <span class="tg-switch-track" aria-hidden="true"></span>
+      </button>
+    </div>
+    <p id="tgSentNotice" role="status"></p>
+    <div class="tg-admin-table"><table>
+      <thead><tr><th>Gửi lúc</th><th>Nhân viên</th><th>Tin nhắn</th><th>Nhóm / Topic nhận</th><th>Trạng thái</th><th>Nhắc lại</th></tr></thead>
+      <tbody id="tgSentRows"></tbody>
+    </table></div>
+    <div class="inline tg-admin-tabs">
+      <button type="button" id="tgSentPrevious" disabled>← Trước</button>
+      <span id="tgSentPage" class="muted"></span>
+      <button type="button" id="tgSentNext" disabled>Sau →</button>
     </div>
   </div>
 </div>
@@ -2395,7 +2441,7 @@ async function postTelegram(url, body) {
   const $ = selector => document.querySelector(selector);
   const api = (action, body = {}) => postTelegram('/api/telegram-admin/' + action, body);
   const fold = value => value.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').replaceAll('đ', 'd');
-  const panes = { bot: $('#tgBotPane'), staff: $('#tgStaffPane') };
+  const panes = { bot: $('#tgBotPane'), staff: $('#tgStaffPane'), sent: $('#tgSentPane') };
   const status = $('#tgAdminStatus');
   const dialog = $('#tgAdminDialog');
   const dialogStatus = $('#tgAdminDialogStatus');
@@ -2524,7 +2570,7 @@ async function postTelegram(url, body) {
     return botPanes.groups.hidden ? refreshBotStaff() : refreshCatalog();
   }
   $('[data-view-button="telegram-control"]').addEventListener('click', () => {
-    run(() => panes.bot.hidden ? refreshStaff() : loadBotPane());
+    run(() => !panes.sent.hidden ? refreshSent() : panes.bot.hidden ? refreshStaff() : loadBotPane());
   });
   const tabs = Array.from(document.querySelectorAll('[data-tg-pane]'));
   $('.tg-main-tabs').addEventListener('keydown', event => {
@@ -2544,6 +2590,7 @@ async function postTelegram(url, body) {
   tabs.forEach(item => item.addEventListener('click', () => run(() => {
     const name = item.dataset.tgPane;
     showPane(name, 'tg-pane', panes);
+    if (name === 'sent') return refreshSent();
     if (name === 'staff') return refreshStaff();
     if (name === 'bot') return loadBotPane();
   })));
@@ -2552,6 +2599,105 @@ async function postTelegram(url, body) {
     showPane(name, 'tg-bot-pane', botPanes);
     return loadBotPane();
   })));
+
+  let sentPage = 1;
+  let sentRevision = 0;
+  const sentToggle = $('#tgSentToggle');
+  let updatingSending = false;
+  const sentFilter = $('#tgSentFilter');
+  const sentDate = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
+
+  async function refreshSent() {
+    const version = ++sentRevision;
+    const data = await api('sent-history', { page: sentPage, filter: sentFilter.value });
+    if (version !== sentRevision || panes.sent.hidden) return;
+    const pages = Math.max(1, Math.ceil(data.total / 30));
+    if (sentPage > pages) {
+      sentPage = pages;
+      return refreshSent();
+    }
+    if (!updatingSending) {
+      sentToggle.setAttribute('aria-checked', String(data.enabled));
+      sentToggle.disabled = false;
+    }
+    $('#tgSentPage').textContent = data.total + ' lượt gửi · Trang ' + sentPage + '/' + pages;
+    $('#tgSentPrevious').disabled = sentPage <= 1;
+    $('#tgSentNext').disabled = sentPage >= pages;
+    const rows = data.items.map(item => {
+      const row = node('tr');
+      const message = node('td');
+      message.append(node('div', item.preview));
+      if (item.link) {
+        const link = node('a', 'Mở tin gốc');
+        link.href = item.link;
+        link.rel = 'noopener noreferrer';
+        link.target = '_blank';
+        message.append(link);
+      }
+      const statusCell = node('td');
+      const badge = node('span', item.replied ? 'Đã rep' : 'Chưa rep', 'tg-admin-badge');
+      badge.dataset.status = item.replied ? 'verified' : 'unknown';
+      statusCell.append(badge);
+      if (item.replied) statusCell.append(node('div', sentDate.format(item.replied), 'muted'));
+      const actions = node('td');
+      if (!item.replied && item.active) {
+        const ping = button('Ping', async () => {
+          if (!window.confirm('Nhắc ' + item.name + ' trả lời tin này tại ' + item.destination + '?')) return;
+          ping.disabled = true;
+          $('#tgSentNotice').textContent = 'Đang nhắc ' + item.name + '…';
+          try {
+            await api('ping', { id: item.id, uid: item.uid });
+            $('#tgSentNotice').textContent = 'Đã Ping ' + item.name + ' tại ' + item.destination + '.';
+          } catch (error) {
+            $('#tgSentNotice').textContent = error.message;
+          } finally {
+            await refreshSent();
+          }
+        });
+        if (item.ping_at && Date.now() - item.ping_at < 60000) {
+          ping.disabled = true;
+          ping.title = 'Mỗi tin chỉ được Ping một lần trong một phút.';
+        }
+        actions.append(ping);
+      } else actions.textContent = '—';
+      row.append(node('td', sentDate.format(item.at)), node('td', item.name), message,
+        node('td', item.destination), statusCell, actions);
+      return row;
+    });
+    if (!rows.length) {
+      const row = node('tr');
+      const empty = node('td', sentFilter.value === 'all' ? 'Chưa có tin nào được gửi đến nhân viên.' : 'Không có tin ở trạng thái này.', 'muted');
+      empty.colSpan = 6;
+      row.append(empty);
+      rows.push(row);
+    }
+    $('#tgSentRows').replaceChildren(...rows);
+  }
+
+  sentFilter.onchange = () => { sentPage = 1; run(refreshSent); };
+  $('#tgSentRefresh').onclick = () => run(refreshSent);
+  $('#tgSentPrevious').onclick = () => { sentPage -= 1; run(refreshSent); };
+  $('#tgSentNext').onclick = () => { sentPage += 1; run(refreshSent); };
+  sentToggle.onclick = () => run(async () => {
+    if (updatingSending) return;
+    const enabled = sentToggle.getAttribute('aria-checked') !== 'true';
+    const prompt = enabled ? 'Bật bot gửi tin khách mới đến nhóm và Topic của nhân viên đã gán?' : 'Tắt gửi tự động và hủy các tin đang chờ gửi?';
+    if (!window.confirm(prompt)) return;
+    updatingSending = true;
+    sentToggle.disabled = true;
+    try {
+      await api('notice-enabled', { enabled });
+      sentToggle.setAttribute('aria-checked', String(enabled));
+      $('#tgSentNotice').textContent = enabled ? 'Đã bật gửi tự động.' : 'Đã tắt gửi tự động.';
+    } finally {
+      updatingSending = false;
+      sentToggle.disabled = false;
+      await refreshSent();
+    }
+  });
+  setInterval(() => {
+    if (!panes.sent.hidden && !$('#tgWorkspace').hidden && !document.hidden && !$('#tgSentRows').contains(document.activeElement)) run(refreshSent);
+  }, 15000);
 
   async function refreshStaff() {
     const revision = ++staffRevision;
