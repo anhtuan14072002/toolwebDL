@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF><AssemblyName>TelegramControl.Admin</AssemblyName></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../TelegramControl.Desktop/TelegramControl.Desktop.csproj" /></ItemGroup>
+</Project>

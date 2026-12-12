@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TelegramControl.Admin/TelegramControl.Admin.csproj" />
+    <Project Path="src/TelegramControl.Client/TelegramControl.Client.csproj" />
+    <Project Path="src/TelegramControl.Contracts/TelegramControl.Contracts.csproj" />
+    <Project Path="src/TelegramControl.Desktop/TelegramControl.Desktop.csproj" />
+    <Project Path="src/TelegramControl.Personal/TelegramControl.Personal.csproj" />
+    <Project Path="src/TelegramControl.Server/TelegramControl.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TelegramControl.DesktopTests/TelegramControl.DesktopTests.csproj" />
+    <Project Path="tests/TelegramControl.IntegrationTests/TelegramControl.IntegrationTests.csproj" />
+    <Project Path="tests/TelegramControl.PersonalTests/TelegramControl.PersonalTests.csproj" />
+    <Project Path="tests/TelegramControl.UnitTests/TelegramControl.UnitTests.csproj" />
+  </Folder>
+</Solution>

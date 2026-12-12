@@ -1,0 +1,27 @@
+[Unit]
+Description=Quan ly hang hoa
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/warehouse/inventory.sqlite
+
+[Service]
+User=warehouse
+Group=warehouse
+WorkingDirectory=/opt/warehouse
+Environment=TZ=Asia/Ho_Chi_Minh
+Environment=WAREHOUSE_PORT=8765
+Environment=WAREHOUSE_DB=/var/lib/warehouse/inventory.sqlite
+EnvironmentFile=/etc/warehouse.env
+ExecStart=/usr/bin/node --no-warnings /opt/warehouse/server.js
+Restart=on-failure
+RestartSec=5
+StateDirectory=warehouse
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
